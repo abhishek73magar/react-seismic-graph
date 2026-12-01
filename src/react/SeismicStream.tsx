@@ -20,15 +20,19 @@ const VIEW_MODES: { name: StreamViewMode; title: string }[] = [
 
 const REALTIME_LEFT_MARGIN_SEC = 5 // realtime: seconds of buffered data kept hidden past the left edge
 
-/** zoom/pan shared by synced stations: absolute right edge (UTC ms, null = axis end / live), so stations with different end times line up */
-export interface ZoomView { windowSec: number | null; rightMs: number | null }
-type SharedZoom = { view: ZoomView; setView: Dispatch<SetStateAction<ZoomView>> }
+/**
+ * zoom/pan shared by synced stations: absolute right edge (UTC ms, null = axis end), so stations with different end times line up.
+ * live stations have no fixed axis end (it moves with every packet): they share one live edge instead and pan by `panSec` back from it
+ */
+export interface ZoomView { windowSec: number | null; rightMs: number | null; panSec?: number }
+type SharedZoom = { view: ZoomView; setView: Dispatch<SetStateAction<ZoomView>>; liveEnd: { ms: number } }
 const ZoomSyncContext = createContext<SharedZoom | null>(null)
 
 /** stations (SeismicStream) inside share one zoom/pan once their toolbar sync button is on; SeismicStations adds one itself */
 export function ZoomSync({ children }: { children: ReactNode }) {
   const [view, setView] = useState<ZoomView>({ windowSec: null, rightMs: null })
-  const value = useMemo(() => ({ view, setView }), [view])
+  const [liveEnd] = useState(() => ({ ms: 0 }))
+  const value = useMemo(() => ({ view, setView, liveEnd }), [view, liveEnd])
   return <ZoomSyncContext.Provider value={value}>{children}</ZoomSyncContext.Provider>
 }
 
@@ -43,22 +47,25 @@ const useLinkedZoom = (shared: SharedZoom | null, axisEnd: number) => {
   const end = Number.isFinite(axisEnd) ? axisEnd : null
   const toPan = (rightMs: number | null) => rightMs == null || end == null ? 0 : (end - rightMs) / 1000
   const toRight = (sec: number) => sec === 0 || end == null ? null : end - sec * 1000
+  // live (no axis end): pan stays relative to the sync's shared live edge, so it means the same time in every station
+  const fromView = (v: ZoomView) => end == null ? v.panSec ?? 0 : toPan(v.rightMs)
+  const toView = (sec: number): Pick<ZoomView, 'rightMs' | 'panSec'> => end == null ? { rightMs: null, panSec: sec } : { rightMs: toRight(sec), panSec: undefined }
   return {
     linkZoom, setLinkZoom,
     zoomOf: (channel: string) => (s ? s.view.windowSec : zoomSec[key(channel)]) ?? undefined,
     setZoom: (channel: string) => (sec: number | null) => s
       ? s.setView((v) => ({ ...v, windowSec: sec }))
       : setZoomSec((prev) => ({ ...prev, [key(channel)]: sec })),
-    panOf: (channel: string) => s ? toPan(s.view.rightMs) : panSec[key(channel)] ?? 0,
+    panOf: (channel: string) => s ? fromView(s.view) : panSec[key(channel)] ?? 0,
     setPan: (channel: string) => (sec: number) => s
-      ? s.setView((v) => ({ ...v, rightMs: toRight(sec) }))
+      ? s.setView((v) => ({ ...v, ...toView(sec) }))
       : setPanSec((prev) => ({ ...prev, [key(channel)]: sec })),
     /** the station's own linked view, as a shared view (when it starts the sync) */
-    localView: (): ZoomView => ({ windowSec: zoomSec['*'] ?? null, rightMs: toRight(panSec['*'] ?? 0) }),
+    localView: (): ZoomView => ({ windowSec: zoomSec['*'] ?? null, ...toView(panSec['*'] ?? 0) }),
     /** keep the shared view as its own when leaving the sync, so nothing jumps */
     keepView: (v: ZoomView) => {
       setZoomSec((prev) => ({ ...prev, '*': v.windowSec }))
-      setPanSec((prev) => ({ ...prev, '*': toPan(v.rightMs) }))
+      setPanSec((prev) => ({ ...prev, '*': fromView(v) }))
     },
   }
 }
@@ -204,7 +211,7 @@ export function SeismicStream({
   const toggleSync = () => {
     if(!sync) return
     if(synced) zoom.keepView(sync.view)
-    else if(sync.view.windowSec == null && sync.view.rightMs == null) sync.setView(zoom.localView())
+    else if(sync.view.windowSec == null && sync.view.rightMs == null && !sync.view.panSec) sync.setView(zoom.localView())
     setSynced(!synced)
   }
 
@@ -226,6 +233,11 @@ export function SeismicStream({
     const none: TraceFlag[] = []
     return (channel: string) => byChannel.get(channel.toLowerCase()) ?? none
   }, [flags])
+
+  // live packets reach each channel at a different moment: one shared right edge keeps them time-aligned;
+  // a synced live station shares the sync's edge, so the same x is the same time across stations too
+  const ownEnd = useMemo(() => ({ ms: 0 }), [streams])
+  const sharedEnd = sync && synced && zoom.linkZoom && !Number.isFinite(prepared.axisEnd) ? sync.liveEnd : ownEnd
 
   const totalChannel = useMemo(() => streams.length, [streams])
 
@@ -276,6 +288,7 @@ export function SeismicStream({
               timeWindowSec={zoom.zoomOf(s.channel) ?? (info ? prepared.diff : undefined)}
               onTimeWindowChange={zoom.setZoom(s.channel)}
               panOffsetSec={zoom.panOf(s.channel)}
+              sharedEnd={sharedEnd}
               onPanChange={zoom.setPan(s.channel)}
               pWaves={markers}
               viewMode={viewMode}

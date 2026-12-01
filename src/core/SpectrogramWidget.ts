@@ -335,6 +335,10 @@ class RaspTraceWidget {
     totalColumnsPushed: number;
     lastSampleUtc: number;
     tailGapSec: number;
+    /** newest sample this widget actually holds (lastSampleUtc may be the shared axis end instead) */
+    dataEndUtc: number | undefined;
+    /** right edge shared by sibling channels: same x = same UTC time in every channel */
+    sharedEnd: { ms: number } | null = null;
     mouseX: number;
     mouseY: number;
     isHovering: boolean;
@@ -482,9 +486,19 @@ class RaspTraceWidget {
         else this.timeWindowSec = 120.0;
     }
 
+    /** pan limit, measured from the axis end: buffer + empty tail, minus 5s kept on screen */
+    maxPan() {
+        return Math.max(0, this.buffer.length / this.sampleRate + this.tailGapSec - 5.0);
+    }
+
+    /** share one right edge across channels (live packets land per channel at different times) */
+    setSharedEnd(ref: { ms: number } | null | undefined) {
+        this.sharedEnd = ref ?? null;
+    }
+
     /** pan set from outside (linked channels); clamped like a drag */
     setPanOffset(sec: number) {
-        const maxPan = Math.max(0, (this.buffer.length / this.sampleRate) - 5.0);
+        const maxPan = this.maxPan();
         this.panOffsetSec = Math.max(0, Math.min(maxPan, sec || 0));
     }
 
@@ -657,7 +671,7 @@ class RaspTraceWidget {
                 const secPerPixel = this.timeWindowSec / plotWidth;
                 // Dragging right pulls older samples into view (increases panOffsetSec)
                 const deltaSec = dx * secPerPixel;
-                const maxPan = Math.max(0, (this.buffer.length / this.sampleRate) - 5.0);
+                const maxPan = this.maxPan();
                 this.panOffsetSec = Math.max(0, Math.min(maxPan, this.dragStartPan + deltaSec));
                 if (this.onPanChange) this.onPanChange(this.panOffsetSec);
             } else {
@@ -711,7 +725,7 @@ class RaspTraceWidget {
 
                 // keep the time under the mouse fixed: pan + frac * window stays constant
                 const windowDiff = newWindow - this.timeWindowSec;
-                const maxPan = Math.max(0, (this.buffer.length / this.sampleRate) - 5.0);
+                const maxPan = this.maxPan();
                 const newPan = Math.max(0, Math.min(maxPan, this.panOffsetSec - windowDiff * fracFromRight));
                 if (newPan !== this.panOffsetSec) {
                     this.panOffsetSec = newPan;
@@ -939,6 +953,7 @@ class RaspTraceWidget {
         this.clearOffscreen();
 
         this.addSamples(samples, lastSampleUtc);
+        this.dataEndUtc = dataEndUtc ?? this.lastSampleUtc;
         // time axis ends at lastSampleUtc but this channel's data ends earlier (late packet): leave that span empty
         this.tailGapSec = (lastSampleUtc && dataEndUtc) ? Math.max(0, (lastSampleUtc - dataEndUtc) / 1000) : 0;
     }
@@ -982,6 +997,7 @@ class RaspTraceWidget {
             this.buffer.push(newSamples[i]);
         }
         this.lastSampleUtc = lastSampleUtc || Date.now();
+        this.dataEndUtc = this.lastSampleUtc;
 
         if (this.buffer.length > this.maxBufferLength) {
             const removeCount = this.buffer.length - this.maxBufferLength;
@@ -1045,6 +1061,12 @@ class RaspTraceWidget {
     }
 
     render() {
+        if (this.sharedEnd && this.dataEndUtc) {
+            // ponytail: re-anchored every frame; siblings converge within one frame of a new packet
+            this.sharedEnd.ms = Math.max(this.sharedEnd.ms, this.dataEndUtc);
+            this.lastSampleUtc = this.sharedEnd.ms;
+            this.tailGapSec = Math.max(0, (this.sharedEnd.ms - this.dataEndUtc) / 1000);
+        }
         const dpr = window.devicePixelRatio || 1;
         const w = this.canvas.width / dpr;
         // draw over the real canvas size (resize() keeps it in sync with displayHeight/viewMode)

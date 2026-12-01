@@ -75,6 +75,19 @@ assert.equal(w.totalColumnsPushed, Math.floor((1000 - 256) / w.stepSamples) + 1)
 assert.equal(w.lastSampleUtc, start + 10000)
 w.destroy()
 
+// live channels whose latest packets end at different times share one right edge (same x = same UTC time)
+const shared = { ms: 0 }
+const [a, b] = [0, 1].map(() => new RaspTraceWidget(makeCanvas() as unknown as HTMLCanvasElement, { sampleRate: 100 }))
+a.hydrateHistorical(new Float32Array(1000), 100, start + 10000)
+b.hydrateHistorical(new Float32Array(1000), 100, start + 9000) // this channel's newest packet not here yet
+a.setSharedEnd(shared); b.setSharedEnd(shared)
+a.render(); b.render(); a.render()
+assert.equal(a.lastSampleUtc, start + 10000)
+assert.equal(b.lastSampleUtc, start + 10000)
+assert.equal(b.tailGapSec, 1)   // drawn 1 s short of the edge, not shifted 1 s right
+assert.equal(b.maxPan(), 6)     // 10 s buffer + 1 s gap - 5 s: pan limit counts the gap
+a.destroy(); b.destroy()
+
 // grouping + ids from metadata
 const { groupStations, stationIdOf } = await import('../src/core/seismogram.ts')
 const mk = (network: string, station: string, channel: string) => ({ network, station, location: '00', channel, samples: [1], sampleRate: 1, startTime: 0 })

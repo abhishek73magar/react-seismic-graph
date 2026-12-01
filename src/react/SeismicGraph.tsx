@@ -29,6 +29,7 @@ export interface SeismicGraphProps {
   onTimeWindowChange?: (sec: number | null) => void
   onPanChange?: (sec: number) => void
   panOffsetSec?: number // controlled pan (linked channels); undefined = widget pans on its own
+  sharedEnd?: { ms: number } // one mutable right edge for sibling channels (SeismicStream passes it)
   sensitivityPreset?: 'normal' | 'high' | 'low'
   timeMode?: string // 'local' | IANA timezone
   theme?: ThemeName
@@ -65,6 +66,7 @@ export function SeismicGraph({
   onTimeWindowChange,
   onPanChange,
   panOffsetSec,
+  sharedEnd,
   sensitivityPreset = 'normal',
   timeMode = 'local',
   theme = 'white',
@@ -131,6 +133,7 @@ export function SeismicGraph({
   }, [sampleRate, sensitivityPreset, stationId])
 
   // setters, not rebuilds (realtime changes the window on every packet); `widget` in deps re-applies after a rebuild
+  useEffect(() => { widget?.setSharedEnd(sharedEnd) }, [widget, sharedEnd])
   useEffect(() => { widget?.setTimeWindow(timeWindowSec) }, [widget, timeWindowSec])
   useEffect(() => { if(panOffsetSec !== undefined) widget?.setPanOffset(panOffsetSec) }, [widget, panOffsetSec])
   useEffect(() => { widget?.setTheme(theme) }, [widget, theme])

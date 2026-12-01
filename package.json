@@ -1,6 +1,6 @@
 {
   "name": "react-seismic-graph",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Seismic waveform + spectrogram and helicorder for React and plain HTML",
   "license": "MIT",
   "repository": {

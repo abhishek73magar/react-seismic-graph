@@ -23,6 +23,7 @@ jobs:
           node-version: 24 # ships npm 11.5+, needed for Trusted Publishing
           registry-url: https://registry.npmjs.org
           cache: pnpm
+      - run: npm install -g npm@latest # `npm stage` is newer than the npm bundled with Node 24
       - run: pnpm install --frozen-lockfile
 
       - name: Tag must match package.json version
@@ -30,5 +31,9 @@ jobs:
           PKG="v$(node -p "require('./package.json').version")"
           if [ "$PKG" != "$GITHUB_REF_NAME" ]; then echo "tag $GITHUB_REF_NAME != package.json $PKG"; exit 1; fi
 
-      # prepublishOnly runs test + typecheck + build first; a failure stops the publish
-      - run: pnpm publish --access public --no-git-checks
+      - run: pnpm test && pnpm typecheck && pnpm build
+
+      # Staged publish: uploads the version but keeps it private until a maintainer
+      # approves it with 2FA (npmjs.com, or `npm stage approve <stage-id>`).
+      # --ignore-scripts: checks/build already ran above, skip prepublishOnly re-running them.
+      - run: npm stage publish --access public --ignore-scripts

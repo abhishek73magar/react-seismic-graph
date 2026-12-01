@@ -94,6 +94,7 @@ Without components: `downloadMseed(stream)`, `mseedFileName(stream)`, `mseedByte
 
 A file holding several stations is grouped by `NET.STA.LOC` in `SeismicStations`. The props re-parse whenever the input identity changes, so memoize bytes you create during render.
 
+
 Without components:
 
 ```ts

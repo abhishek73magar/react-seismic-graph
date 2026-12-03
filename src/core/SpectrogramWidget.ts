@@ -1199,11 +1199,15 @@ class RaspTraceWidget {
             for (let i = 0; i < slice.length; i++) sum += slice[i];
             const mean = sum / slice.length;
 
-            let maxAmp = 0.0;
+            let maxAmp = 0.0, sumSq = 0;
             for (let i = 0; i < slice.length; i++) {
-                const a = Math.abs(slice[i] - mean);
+                const d = slice[i] - mean;
+                sumSq += d * d;
+                const a = Math.abs(d);
                 if (a > maxAmp) maxAmp = a;
             }
+            // RMS of the demeaned window (signal level, independent of DC offset)
+            const rms = Math.sqrt(sumSq / slice.length);
             if (maxAmp <= 0) maxAmp = 1.0;
 
             const gainMult = (this.sensitivityPreset === 'high') ? 2.0 : 1.0;
@@ -1283,9 +1287,9 @@ class RaspTraceWidget {
             const SUP: Record<string, string> = { '-': '⁻', '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹' };
             const sup = (n: number) => String(n).replace(/./g, ch => SUP[ch] || ch);
             const expLabel = ampExp ? `×10${sup(ampExp)} ` : '';
-            // mean badge: tiny/huge values as 2.794×10⁻⁶ instead of -0.000002794
-            const e = mean ? Math.floor(Math.log10(Math.abs(mean))) : 0;
-            const meanStr = (e < -2 || e >= 4) ? `${+(mean / 10 ** e).toFixed(3)}×10${sup(e)}` : `${+mean.toPrecision(4)}`;
+            // RMS badge: tiny/huge values as 2.794×10⁻⁶ instead of 0.000002794
+            const e = rms ? Math.floor(Math.log10(rms)) : 0;
+            const rmsStr = (e < -2 || e >= 4) ? `${+(rms / 10 ** e).toFixed(3)}×10${sup(e)}` : `${+rms.toPrecision(4)}`;
 
             this.waveLayout = {
                 y, height, midY, scaleY, mean, base, raw, startIdx, len: slice.length,
@@ -1344,12 +1348,12 @@ class RaspTraceWidget {
             ctx.restore();
 
             // scale + unit badge, horizontal in the plot's top-left corner (readable, unlike the rotated title)
-            let badgeText = `${expLabel}${unitLabel} · mean ${meanStr} ${unitLabel} · ${raw ? 'RAW' : 'OFFSET'}`;
+            let badgeText = `${expLabel}${unitLabel} · RMS ${rmsStr} ${unitLabel} · ${raw ? 'RAW' : 'OFFSET'}`;
             ctx.save();
             ctx.font = this.fonts.scale;
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
-            // on narrow plots drop the mean so the badge still fits
+            // on narrow plots drop the RMS so the badge still fits
             if (ctx.measureText(badgeText).width + 10 > width - 8) {
                 badgeText = `${expLabel}${unitLabel} · ${raw ? 'RAW' : 'OFFSET'}`;
             }
